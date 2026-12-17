@@ -2301,7 +2301,12 @@ const CD = (function () {
   }
 
   $('#btn-copy').addEventListener('click', () => CD.copyLink(buildShareURL()));
-  $('#btn-open').addEventListener('click', () => { window.location.hash = buildShareURL().split('#')[1]; });
+  // pushState, not location.hash: some mobile WebKit browsers don't update their address bar
+  // (and so their native Share) for fragment-only navigations, but do for pushState.
+  $('#btn-open').addEventListener('click', () => {
+    history.pushState(null, '', window.location.pathname + window.location.search + '#' + buildShareURL().split('#')[1]);
+    route();
+  });
 
   // ---- COUNTDOWN STAGE ----
   let tickTimer = 0;
@@ -2413,7 +2418,11 @@ const CD = (function () {
     updatePreview(false);
   }
 
+  let routedHref = null;
   function route() {
+    // hashchange and popstate can both fire for one navigation; render each URL once.
+    if (window.location.href === routedHref) return;
+    routedHref = window.location.href;
     const params = CD.parseHash();
     CD.transition(() => {
       if (params && params.t) showCountdown(params);
@@ -2433,6 +2442,7 @@ const CD = (function () {
   CD.scrollEdge($('#bar'));
   CD.miniPreview($('#bar'), $('#preview'), -1);
   window.addEventListener('hashchange', route);
+  window.addEventListener('popstate', route);
   route();
   previewLoop();
 })();
