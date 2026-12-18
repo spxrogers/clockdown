@@ -1266,8 +1266,38 @@ const CD = (function () {
   }
 
   /* ---------- Feedback ---------- */
+  /* Android browsers that honour it get the Vibration API (Firefox for Android ignores it).
+     Safari and every iOS browser lack it, but on iOS 18+ toggling a native switch control
+     plays the system tap, so those get a hidden switch clicked once per pulse. */
+  const canVibrate = typeof navigator.vibrate === 'function';
+  const touchOnly = window.matchMedia('(pointer: coarse)');
+  let tapSwitch = null;
+  function systemTap() {
+    if (!tapSwitch) {
+      tapSwitch = document.createElement('label');
+      tapSwitch.setAttribute('aria-hidden', 'true');
+      tapSwitch.style.display = 'none';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.setAttribute('switch', '');
+      input.tabIndex = -1;
+      tapSwitch.appendChild(input);
+      document.body.appendChild(tapSwitch);
+    }
+    tapSwitch.click();
+  }
   function haptic(pattern) {
-    try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* unsupported */ }
+    try {
+      if (canVibrate) { navigator.vibrate(pattern); return; }
+      if (!touchOnly.matches) return;
+      // A pattern alternates on/off durations: one tap at the start of each "on".
+      const steps = Array.isArray(pattern) ? pattern : [pattern];
+      let at = 0;
+      steps.forEach((ms, i) => {
+        if (i % 2 === 0) { if (at === 0) systemTap(); else setTimeout(systemTap, at); }
+        at += ms;
+      });
+    } catch (e) { /* unsupported */ }
   }
 
   const CHECK = '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="currentColor"/><path d="M6 10.4l2.6 2.6L14.2 7.4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -1588,6 +1618,8 @@ const CD = (function () {
     let raf = 0, lastT = 0;
     let H = 36, R = H * 2.4;   // item height / drum radius (px)
     let silent = true;
+    let byUser = false;        // only rows the user moved through tick, not programmatic spins
+    let lastTick = 0;
 
     el.classList.add('wheel');
     if (opts.unit) el.classList.add('has-unit');
@@ -1646,6 +1678,10 @@ const CD = (function () {
         el.setAttribute('aria-valuenow', String(opts.valueAt ? opts.valueAt(ci) : ci));
         el.setAttribute('aria-valuetext', opts.valueText ? opts.valueText(ci) : format(ci));
         if (changed && !silent) onChange(ci);
+        if (changed && byUser) {
+          const now = performance.now();
+          if (now - lastTick > 35) { lastTick = now; haptic(8); }   // a fast flick ticks, it doesn't buzz
+        }
       }
     }
 
@@ -1678,6 +1714,7 @@ const CD = (function () {
       o = o || {};
       i = clamp(Math.round(i), 0, count - 1);
       silent = !!o.silent;
+      byUser = false;
       if (o.animate === false || reduceMotion.matches) {
         stop(); p = target = i; v = 0; render();
       } else {
@@ -1690,6 +1727,7 @@ const CD = (function () {
     let drag = null;
     el.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
+      byUser = true;
       measure();
       stop();          // caught mid-flight: it stays exactly where it is on screen
       v = 0;
@@ -1739,6 +1777,7 @@ const CD = (function () {
       const atStart = p <= 0.01 && px < 0, atEnd = p >= count - 1.01 && px > 0;
       if (atStart || atEnd) return;   // let the page scroll on
       e.preventDefault();
+      byUser = true;
       const notched = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50;
       if (notched) {
         animateTo(target + Math.sign(px));
@@ -1755,6 +1794,7 @@ const CD = (function () {
     /* Keyboard: spinbutton semantics, plus type-to-set */
     let typed = '', typedTimer = 0;
     el.addEventListener('keydown', e => {
+      byUser = true;
       let i = Math.round(target);
       switch (e.key) {
         case 'ArrowUp': i += 1; break;
