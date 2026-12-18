@@ -1034,6 +1034,12 @@ button.row:active { background: var(--fill); }
 }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; }
 .vt-fade .card, .vt-fade .stage-body, .vt-fade .card *, .vt-fade .stage-body * { view-transition-name: none !important; }
+/* Firefox Focus moves between creator and countdown with real loads (see NAV_BY_LOAD); this lets those
+   play the same morph. Other browsers never navigate between documents here, so it doesn't touch them. */
+@view-transition { navigation: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .card, .stage-body, .card *, .stage-body * { view-transition-name: none !important; }
+}
 
 /* ---- Reduced motion: cross-fades instead of slides, springs and scale ---- */
 @media (prefers-reduced-motion: reduce) {
@@ -2100,12 +2106,26 @@ const CD = (function () {
     y: tomorrow.getFullYear(), mo: tomorrow.getMonth(), d: tomorrow.getDate(),
     hour: 12, min: 0, pm: false,
   };
-  // Open leaves this page with a real load (see #btn-open), so it first saves the draft for this
-  // tab; coming Back or Home restores it instead of starting over. history.state isn't usable here:
-  // it only arrives in a popstate after the page has been built.
-  const DRAFT_KEY = 'clockdown:draft';
+  // Firefox Focus (iOS) refreshes its address bar, and so its Share menu, only when a page commits a
+  // real load; hash and pushState changes never reach it. So there, Open and Home are real loads.
+  // iPhone Focus sends FxiOS without Safari/ (full Firefox iOS sends both); iPad Focus sends a
+  // Safari UA, but registers this handler while tracking protection is on (the default).
+  const NAV_BY_LOAD = (/FxiOS\//.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent)) ||
+    !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.focusTrackingProtection);
+  // A real load drops the creator's in-memory draft, so Open saves it for the tab. The creator gets it
+  // back on Back, reload or Home, but not on a fresh visit (a typed URL or a tapped link).
+  // history.state can't carry it: on Back it only arrives in a popstate after the page is built.
+  const DRAFT_KEY = 'clockdown:draft', HOME_KEY = 'clockdown:home';
   let draft = null;
-  try { draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY)); } catch (e) {}
+  try {
+    if (!/[#&]t=/.test(window.location.hash)) {
+      const nav = performance.getEntriesByType('navigation')[0];
+      const viaHome = sessionStorage.getItem(HOME_KEY);
+      sessionStorage.removeItem(HOME_KEY);
+      if (nav && nav.type === 'navigate' && !viaHome) sessionStorage.removeItem(DRAFT_KEY);
+      else draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY));
+    }
+  } catch (e) {}
   if (draft && draft.state) Object.keys(state).forEach(k => { if (k in draft.state) state[k] = draft.state[k]; });
   let calY = state.y, calM = state.mo;
 
@@ -2310,12 +2330,14 @@ const CD = (function () {
   }
 
   $('#btn-copy').addEventListener('click', () => CD.copyLink(buildShareURL()));
-  // Open is a real page load, not a hash change or pushState: some mobile browsers only refresh
-  // their address bar (and so their native Share) on a load, and ignore same-document URL changes.
   $('#btn-open').addEventListener('click', () => {
+    const hash = buildShareURL().split('#')[1];
+    if (!NAV_BY_LOAD) { window.location.hash = hash; return; }
     try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ state, name: inpName.value })); } catch (e) {}
-    history.pushState(null, '', window.location.pathname + window.location.search + '#' + buildShareURL().split('#')[1]);
-    window.location.reload();
+    // The part before the hash must change too, or this is still a same-document hash change.
+    // `/` becomes `/?`: a push navigation, so Back is a real load and @view-transition can animate it.
+    const base = window.location.href.split('#')[0];
+    window.location.assign((base.endsWith('?') ? base.slice(0, -1) : base + (base.includes('?') ? '&' : '?')) + '#' + hash);
   });
 
   // ---- COUNTDOWN STAGE ----
@@ -2408,8 +2430,14 @@ const CD = (function () {
     CD.share(window.location.href, name ? `${emoji} ${name} — counting down on Clockdown` : 'Counting down on Clockdown');
   }
 
-  // Dropping the hash makes this a real load (see #btn-open), so the address bar follows.
   function goCreator() {
+    if (!NAV_BY_LOAD) {
+      history.pushState(null, '', window.location.pathname + window.location.search);
+      route();
+      return;
+    }
+    // Dropping the hash makes this a real load (see NAV_BY_LOAD).
+    try { sessionStorage.setItem(HOME_KEY, '1'); } catch (e) {}
     window.location.assign(window.location.pathname + window.location.search);
   }
   $('#btn-share').addEventListener('click', shareCountdown);
