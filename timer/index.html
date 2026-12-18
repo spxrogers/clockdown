@@ -1034,6 +1034,12 @@ button.row:active { background: var(--fill); }
 }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; }
 .vt-fade .card, .vt-fade .stage-body, .vt-fade .card *, .vt-fade .stage-body * { view-transition-name: none !important; }
+/* Firefox Focus moves between creator and timer with real loads (see NAV_BY_LOAD); this lets those
+   play the same morph. Other browsers never navigate between documents here, so it doesn't touch them. */
+@view-transition { navigation: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .card, .stage-body, .card *, .stage-body * { view-transition-name: none !important; }
+}
 
 /* ---- Reduced motion: cross-fades instead of slides, springs and scale ---- */
 @media (prefers-reduced-motion: reduce) {
@@ -1823,6 +1829,7 @@ const CD = (function () {
       grid.appendChild(b);
       return b;
     });
+    if (initial && !emojis.includes(initial)) custom.value = initial;
     custom.addEventListener('input', () => {
       const val = custom.value.trim();
       current = val || emojis[0];
@@ -2003,11 +2010,42 @@ const CD = (function () {
 
   // ---- STATE ----
   const state = { emoji: EMOJIS[0], theme: 'auto', h: 0, m: 25, s: 0 };
+  // Firefox Focus (iOS) refreshes its address bar, and so its Share menu, only when a page commits a
+  // real load; hash and pushState changes never reach it. So there, Open and Home are real loads.
+  // iPhone Focus sends FxiOS without Safari/ (full Firefox iOS sends both); iPad Focus sends a
+  // Safari UA, but registers this handler while tracking protection is on (the default).
+  const NAV_BY_LOAD = (/FxiOS\//.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent)) ||
+    !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.focusTrackingProtection);
+  // A real load drops the creator's in-memory draft, so Open saves it for the tab. The creator gets it
+  // back on Back, reload or Home, but not on a fresh visit (a typed URL or a tapped link).
+  // history.state can't carry it: on Back it only arrives in a popstate after the page is built.
+  const KEY = 'clockdown:' + window.location.pathname + ':';
+  const DRAFT_KEY = KEY + 'draft', HOME_KEY = KEY + 'home';
+  let draft = null;
+  try {
+    if (!/[#&]d=/.test(window.location.hash)) {
+      const nav = performance.getEntriesByType('navigation')[0];
+      const viaHome = sessionStorage.getItem(HOME_KEY);
+      sessionStorage.removeItem(HOME_KEY);
+      if (nav && nav.type === 'navigate' && !viaHome) sessionStorage.removeItem(DRAFT_KEY);
+      else draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY));
+    }
+  } catch (e) {}
+  if (draft && draft.state) Object.keys(state).forEach(k => { if (k in draft.state) state[k] = draft.state[k]; });
+  // Focus: save the draft, then load the timer. The part before the hash must change too, or this
+  // is still a same-document hash change: `/` becomes `/?`, a push navigation, so Back is a real load
+  // and @view-transition can animate it.
+  function openByLoad(hash) {
+    try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ state, name: inpName.value })); } catch (e) {}
+    const base = window.location.href.split('#')[0];
+    window.location.assign((base.endsWith('?') ? base.slice(0, -1) : base + (base.includes('?') ? '&' : '?')) + '#' + hash);
+  }
   const totalSeconds = () => state.h * 3600 + state.m * 60 + state.s;
 
   const creatorEl = $('#creator');
   const stageEl = $('#timer');
   const inpName = $('#inp-name');
+  if (draft) inpName.value = draft.name || '';
 
   // ---- DURATION WHEELS ----
   const num = (max) => s => { const n = parseInt(s, 10); return n >= 0 && n <= max ? n : -1; };
@@ -2071,13 +2109,32 @@ const CD = (function () {
   }
 
   let autoStart = false;  // creator hit Start: run the timer on arrival
+  // In Focus, Start is a real load (see NAV_BY_LOAD), so "run on arrival" rides along for that one load.
+  // The new page has no tap yet, and iOS keeps sound off until one, so the first tap anywhere turns
+  // the chime on (Pause, Resume and Reset do too).
+  const AUTOSTART_KEY = KEY + 'autostart';
+  try {
+    const pending = sessionStorage.getItem(AUTOSTART_KEY);
+    sessionStorage.removeItem(AUTOSTART_KEY);
+    if (pending && pending === window.location.hash.slice(1)) {
+      autoStart = true;
+      CD.unlockAudio();
+      ['pointerup', 'touchend', 'keydown'].forEach(t => document.addEventListener(t, CD.unlockAudio, { once: true, capture: true }));
+    }
+  } catch (e) {}
   $('#btn-copy').addEventListener('click', () => { const u = buildShareURL(); if (u) CD.copyLink(u); });
   $('#btn-open').addEventListener('click', () => {
     const u = buildShareURL();
     if (!u) return;
+    const hash = u.split('#')[1];
+    if (NAV_BY_LOAD) {
+      try { sessionStorage.setItem(AUTOSTART_KEY, hash); } catch (e) {}
+      openByLoad(hash);
+      return;
+    }
     autoStart = true;
     CD.unlockAudio();
-    window.location.hash = u.split('#')[1];
+    window.location.hash = hash;
   });
 
   // ---- TIMER STAGE ----
@@ -2228,8 +2285,14 @@ const CD = (function () {
     CD.share(window.location.href, timerName ? `${emoji} ${timerName} — timer running on Clockdown` : 'Timer running on Clockdown');
   }
   function goCreator() {
-    history.pushState(null, '', window.location.pathname + window.location.search);
-    route();
+    if (!NAV_BY_LOAD) {
+      history.pushState(null, '', window.location.pathname + window.location.search);
+      route();
+      return;
+    }
+    // Dropping the hash makes this a real load (see NAV_BY_LOAD).
+    try { sessionStorage.setItem(HOME_KEY, '1'); } catch (e) {}
+    window.location.assign(window.location.pathname + window.location.search);
   }
   $('#btn-share').addEventListener('click', shareTimer);
   $('#btn-home').addEventListener('click', goCreator);
