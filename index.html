@@ -2115,7 +2115,8 @@ const CD = (function () {
   // A real load drops the creator's in-memory draft, so Open saves it for the tab. The creator gets it
   // back on Back, reload or Home, but not on a fresh visit (a typed URL or a tapped link).
   // history.state can't carry it: on Back it only arrives in a popstate after the page is built.
-  const DRAFT_KEY = 'clockdown:draft', HOME_KEY = 'clockdown:home';
+  const KEY = 'clockdown:' + window.location.pathname + ':';
+  const DRAFT_KEY = KEY + 'draft', HOME_KEY = KEY + 'home';
   let draft = null;
   try {
     if (!/[#&]t=/.test(window.location.hash)) {
@@ -2127,6 +2128,14 @@ const CD = (function () {
     }
   } catch (e) {}
   if (draft && draft.state) Object.keys(state).forEach(k => { if (k in draft.state) state[k] = draft.state[k]; });
+  // Focus: save the draft, then load the countdown. The part before the hash must change too, or this
+  // is still a same-document hash change: `/` becomes `/?`, a push navigation, so Back is a real load
+  // and @view-transition can animate it.
+  function openByLoad(hash) {
+    try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ state, name: inpName.value })); } catch (e) {}
+    const base = window.location.href.split('#')[0];
+    window.location.assign((base.endsWith('?') ? base.slice(0, -1) : base + (base.includes('?') ? '&' : '?')) + '#' + hash);
+  }
   let calY = state.y, calM = state.mo;
 
   const dateStr = () => `${state.y}-${pad(state.mo + 1)}-${pad(state.d)}`;
@@ -2332,12 +2341,8 @@ const CD = (function () {
   $('#btn-copy').addEventListener('click', () => CD.copyLink(buildShareURL()));
   $('#btn-open').addEventListener('click', () => {
     const hash = buildShareURL().split('#')[1];
-    if (!NAV_BY_LOAD) { window.location.hash = hash; return; }
-    try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ state, name: inpName.value })); } catch (e) {}
-    // The part before the hash must change too, or this is still a same-document hash change.
-    // `/` becomes `/?`: a push navigation, so Back is a real load and @view-transition can animate it.
-    const base = window.location.href.split('#')[0];
-    window.location.assign((base.endsWith('?') ? base.slice(0, -1) : base + (base.includes('?') ? '&' : '?')) + '#' + hash);
+    if (NAV_BY_LOAD) openByLoad(hash);
+    else window.location.hash = hash;
   });
 
   // ---- COUNTDOWN STAGE ----
