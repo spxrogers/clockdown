@@ -1207,8 +1207,9 @@ const CD = (function () {
 
   /* ---------- Feedback ---------- */
   /* Android browsers that honour it get the Vibration API (Firefox for Android ignores it).
-     Safari and every iOS browser lack it, but on iOS 18+ toggling a native switch control
-     plays the system tap, so those get a hidden switch clicked once per pulse. */
+     Safari and every iOS browser lack it, but iOS plays the system tap when a native switch
+     toggles, so those get a hidden switch clicked once per pulse. iOS only honours that during
+     a tap (a user gesture): taps tick on iPhone, dragging a wheel does not. */
   const canVibrate = typeof navigator.vibrate === 'function';
   const touchOnly = window.matchMedia('(pointer: coarse)');
   let tapSwitch = null;
